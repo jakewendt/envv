@@ -25,7 +25,7 @@
 /*  If no commands given on command line, read from stdin      */
 /*                                                             */
 /***************************************************************/
-#define VERSION "1.7"
+#define VERSION "1.8"
 #define _POSIX_C_SOURCE 200809L
 
 /* For strdup prototype */

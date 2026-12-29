@@ -37,6 +37,22 @@ installed will also be used to evaluate envv's output for real.
 
 CHANGES TO ENVV:
 
+* Version 1.8 (29 December 2026)
+
++ Enhancements
+
+- Added a test suite.  Type 'make test' to run it.
+
++ Bug fixes
+
+- Fixed an endless loop at the end of standard input on systems where
+  char is unsigned, such as Linux on ARM and RISC-V.  On other systems, a
+  byte with value 255 in the input was mistaken for the end of the input.
+  Reported and fixed by carlosqwqqwq:
+  https://github.com/jakewendt/envv/issues/5
+
+- Added missing header files (Caleb Xu.)
+
 * Version 1.7 (14 July 2011)
 
 + Licence change

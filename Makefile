@@ -1,6 +1,6 @@
 # Makefile for envv.
 
-VERSION=1.7
+VERSION=1.8
 
 SRCS=envv.c
 FILES=$(SRCS) Makefile README envv.1 test.sh

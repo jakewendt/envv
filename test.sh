@@ -20,6 +20,12 @@ if [ ! -x "$ENVV" ]; then
 fi
 export ENVV
 
+# Release number according to each file that states it
+SRC=`dirname "$0"`
+V_MAKE=`sed -n 's/^VERSION=//p' "$SRC/Makefile"`
+V_README=`sed -n 's/^\* Version \([0-9.]*\).*/\1/p' "$SRC/README" | head -n 1`
+V_MAN=`sed -n 's/^\.TH .*"envv \([0-9.]*\)".*/\1/p' "$SRC/envv.1"`
+
 TMP=`mktemp -d "${TMPDIR:-/tmp}/envv-test.XXXXXX"` || exit 1
 trap 'rm -rf "$TMP"' 0
 trap 'exit 1' 1 2 15
@@ -264,6 +270,12 @@ t "upper-case options"      sh  - "V=a b; export V ;"      -ES set V "a b"
 
 : >in
 run sh - -h;           assert_err "-h prints usage"             1 "Usage:"
+case $ERR in
+   *"(version $V_MAKE)"*) pass "envv reports the version in the Makefile" ;;
+   *) fail "envv does not report the version in the Makefile ($V_MAKE)" ;;
+esac
+assert_eq "README and Makefile versions agree"   "$V_MAKE" "$V_README"
+assert_eq "man page and Makefile versions agree" "$V_MAKE" "$V_MAN"
 run sh - set;          assert_err "one argument: usage"         1 "Usage:"
 run sh - set V;        assert_err "two arguments: usage"        1 "Usage:"
 run sh - frob V 1;     assert_err "unknown directive: usage"    1 "Usage:"
