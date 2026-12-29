@@ -6,8 +6,7 @@
 #         VERBOSE=1 sh test.sh             list passing tests too
 #
 # Plain POSIX sh; no test framework needed.  Exits 0 if every assertion
-# passes and 1 otherwise.  "KNOWN BUG" lines describe defects that are
-# documented here but do not fail the run.
+# passes and 1 otherwise.
 
 ENVV=${1:-./envv}
 case $ENVV in
@@ -35,7 +34,7 @@ cd "$TMP" || exit 1
 ASAN_OPTIONS=detect_leaks=0; export ASAN_OPTIONS
 LC_ALL=C; export LC_ALL
 
-PASS=0; FAIL=0; KNOWN=0; SKIP=0
+PASS=0; FAIL=0; SKIP=0
 NL='
 '
 
@@ -55,19 +54,6 @@ assert_eq() {
    else
       fail "$1"
       printf '        expected: [%s]\n        actual:   [%s]\n' "$2" "$3"
-   fi
-}
-
-# known_bug DESC DESIRED ACTUAL - report, but do not fail on, a mismatch
-known_bug() {
-   if [ "$2" = "$3" ]; then
-      pass "$1 (listed as a known bug, but not seen in this build)"
-   else
-      KNOWN=$((KNOWN+1))
-      printf 'KNOWN BUG  %s\n' "$1"
-      if [ -n "$VERBOSE" ]; then
-	 printf '        desired:  [%s]\n        actual:   [%s]\n' "$2" "$3"
-      fi
    fi
 }
 
@@ -171,13 +157,16 @@ section "escaping"
 t "man page example (csh)" csh - 'setenv NAME David\*\ F.\ Skoll' set NAME 'David* F. Skoll'
 t "man page example, -e"   csh - 'setenv NAME David* F. Skoll'    -e set NAME 'David* F. Skoll'
 for c in '\' '"' "'" '!' '$' '%' '^' '&' '*' '(' ')' '[' ']' '<' '>' \
-	 '{' '}' '`' '~' '|' ' ' ';' '?' '	'; do
+	 '{' '}' '`' '~' '|' ' ' ';' '?' '	' '#'; do
    t "escapes [$c]"       sh - "V=a\\${c}b; export V" set V "a${c}b"
    t "-e leaves [$c]"     sh - "V=a${c}b; export V"   -e set V "a${c}b"
 done
-for c in / . , : + - _ = @ '#'; do
+for c in / . , : + - _ = @; do
    t "does not escape [$c]" sh - "V=a${c}b; export V" set V "a${c}b"
 done
+t "quotes a newline (sh)"   sh  - "V=a'${NL}'b; export V"   set V "a${NL}b"
+t "quotes a newline (csh)"  csh - "setenv V a'\\${NL}'b"     set V "a${NL}b"
+t "-e leaves a newline"     sh  - "V=a${NL}b; export V"     -e set V "a${NL}b"
 t "escapes path components" sh '/my dir:/b' 'P=/my\ dir:/b:/c\$d; export P' add P '/c$d'
 t "escapes choose"          sh - 'a\ b' choose 'a b' c
 
@@ -205,6 +194,9 @@ t "add: longer name is not a match"     sh /usr       "P=/usr:/usr/foo; export P
 t "add: 1.6 fix, /u/share vs /usr/foo"  sh /usr/foo   "P=/usr/foo:/u/share; export P" add P /u/share
 t "add is case-sensitive"               sh /Foo       "P=/Foo:/foo; export P"        add P /foo
 t "add drops leading and doubled colons" sh ::/a::/b  "P=/a:/b:/c; export P"         add P /c
+t "add drops a trailing colon"          sh /a:/b:     "P=/a:/b:/c; export P"         add P /c
+t "add drops several trailing colons"   sh /a:::      "P=/a:/c; export P"            add P /c
+t "add to nothing but colons"           sh :::        "P=/c; export P"               add P /c
 
 #----------------------------------------------------------------------
 section "del"
@@ -308,9 +300,14 @@ if [ "$RC" -ne 0 ]; then
    skip "all other stdin tests, because envv does not stop at EOF"
 else
    s "EOF after a command"           sh - "V=1; export V"      'set V 1\n'
-   s "EOF in a directive"            sh - ""                   'set'
+   s "last line needs no newline"    sh - "A=1; export A${NL}B=2; export B" 'set A 1\nset B 2'
+   s "last line needs no newline, with a position" sh /a "P=/b:/a; export P" 'add P /b 1'
+   s "last line may end in blanks"   sh - "V=1; export V"      'set V 1  '
+   s "last line of blanks only"      sh - "V=1; export V"      'set V 1\n  '
+   s "EOF in a directive"            sh - " <stderr: $ENVV: not enough arguments in command>" 'set'
    s "EOF in a variable name"        sh - " <stderr: $ENVV: not enough arguments in command>" 'set V'
-   s "EOF after a backslash"         sh - ""                   'set\\'
+   s "EOF after a backslash"         sh - "V=1; export V"      'set V 1\\'
+   s "EOF after only a backslash"    sh - "V=1; export V"      'set V 1\n\\'
    s "EOF in a skipped long word"    sh - "V=1; export V <stderr: $ENVV: not enough arguments in command>" "set V 1\\n`repeat d 60`"
    s "byte 0xFF is not EOF (issue #5)" sh - \
       "`printf 'A=x\377y; export A\nB=2; export B'`"           'set A x\377y\nset B 2\n'
@@ -339,6 +336,13 @@ else
    s "add then move"          sh /a "P=/a:/b; export P${NL}P=/b:/a; export P" 'add P /b\nmove P /b 1\n'
    s "move then move"         sh a:b:c "P=b:c:a; export P${NL}P=c:b:a; export P" 'move P a 3\nmove P b 2\n'
    s "add already added: silent" sh - "P=/b; export P"        'add P /b\nadd P /b\n'
+   s "del of the only component, then add" sh /a "P=; export P${NL}P=/b; export P" \
+      'del P /a\nadd P /b\n'
+   # This once read past the end of Q into what was left of P
+   s "trailing colon, after a longer path" sh 0123456789012345:/STALE \
+      "P=0123456789012345:/STALE:/z; export P${NL}Q=/aaaaaaaaaaaaa:; export Q${NL}Q=/aaaaaaaaaaaaa:/c; export Q" \
+      'add P /z\nset Q /aaaaaaaaaaaaa:\nadd Q /c\n'
+   s "escaped newline on stdin"      sh - "V=a'${NL}'b; export V${NL}W=1; export W" 'set V a\\\nb\nset W 1\n'
    s "add sees an earlier set (1.4 fix)" sh /old "P=/x; export P${NL}P=/x:/y; export P" \
       'set P /x\nadd P /y\n'
    s "different variables stay separate" sh - "P=/p; export P${NL}Q=/q; export Q${NL}P=/p:/r; export P" \
@@ -382,9 +386,10 @@ section "output evaluated by real shells"
 # shells are installed, checking that the variables really end up right.
 # There are two ways to use it: sourcing a file of envv output, and the
 # eval `envv ...` idiom.  The idiom's unquoted backquotes make the shell
-# itself squash tabs, and csh expand braces, so its test string omits them.
-PLAIN='a\b"c'\''d!e$f%g^h&i*j(k)l[m]n<o>p`s~t|u v;w?x  y z'
-SPECIAL="$PLAIN	{q} r{s,t}"
+# itself squash tabs and newlines, and csh expand
+# braces, so its test string omits them.
+PLAIN='a\b"c'\''d!e$f%g^h&i*j(k)l[m]n<o>p`s~t|u v;w?x  y z#1'
+SPECIAL="$PLAIN	{q} r{s,t}${NL}#end"
 export PLAIN SPECIAL
 unset P Q V 2>/dev/null
 cat >rt.sh <<'END'
@@ -405,7 +410,7 @@ printenv L
 for x in S V P A Q; do printenv $x; done
 END
 cat >rt.csh <<'END'
-"$ENVV" set S "$SPECIAL" >s.out
+"$ENVV" set S $SPECIAL:q >s.out
 source ./s.out
 eval `"$ENVV" set V "$PLAIN"`
 eval `"$ENVV" local L 1`
@@ -440,39 +445,6 @@ for x in sh bash dash ksh mksh zsh csh tcsh; do
 done
 
 #----------------------------------------------------------------------
-section "known bugs"
-#----------------------------------------------------------------------
-if [ -z "$NO_STDIN" ]; then
-   printf 'set A 1\nset B 2' >in; run sh -
-   known_bug "last stdin line is lost if it has no newline" \
-      "A=1; export A${NL}B=2; export B" "`result`"
-
-   # Portable putenv() needs an '='; without one, glibc unsets the variable
-   # but BSD and macOS leave the old value for the next command to see.
-   printf 'del P /a\nadd P /b\n' >in; run sh /a
-   known_bug "del of the only component, then add, on stdin" \
-      "P=; export P${NL}P=/b; export P" "`result`"
-fi
-
-# SplitPath steps over the final NUL.  It usually gets away with it; the
-# sanitizer build (make test-asan) always catches it.
-: >in; run sh /a:/b: add P /c
-known_bug "path ending in a colon is read past its end" \
-   "P=/a:/b:/c; export P" "`result`"
-
-V=`SHELL=/bin/sh "$ENVV" set V "a${NL}b"`
-V=`(eval "$V"; printf '%s' "$V") 2>/dev/null`
-known_bug "newline in a value is not escaped" "a${NL}b" "$V"
-
-for x in csh tcsh; do
-   full=`command -v $x 2>/dev/null` || continue
-   SHELL=$full "$ENVV" set V 'a#b' >hash.csh
-   echo 'printenv V' >>hash.csh
-   known_bug "# is not escaped, so $x scripts see a comment" \
-      'a#b' "`"$full" -f ./hash.csh 2>&1`"
-done
-
-#----------------------------------------------------------------------
-printf '%s: %d passed, %d failed, %d known bugs, %d skipped\n' \
-   "`basename "$ENVV"`" $PASS $FAIL $KNOWN $SKIP
+printf '%s: %d passed, %d failed, %d skipped\n' \
+   "`basename "$ENVV"`" $PASS $FAIL $SKIP
 [ $FAIL -eq 0 ]

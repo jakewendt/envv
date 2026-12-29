@@ -86,8 +86,12 @@ ShellType Shells[] = {
 };
 
 /* A list of all the characters which should be escaped */
-char *escape = "\\\"'!$%^&*()[]<>{}`~| ;?\t";
+char *escape = "\\\"'!$%^&*()[]<>{}`~| ;?\t#";
 static int ShouldEscape = 1;
+
+/* A newline can't be escaped with just a backslash; it must be quoted,
+   and csh wants the backslash as well.  Set in main() */
+static char *QuotedNewline = "'\n'";
 
 /* Trailing semicolon? */
 char *TrailingSemi = "\n";
@@ -154,8 +158,12 @@ void PrintEscaped(const char *s, int colon)
       else internal_flag = 1;
    }
    while (*s) {
-      if (ShouldEscape && strchr(escape, *s)) putchar('\\');
-      putchar(*s);
+      if (ShouldEscape && *s == '\n') {
+	 fputs(QuotedNewline, stdout);
+      } else {
+	 if (ShouldEscape && strchr(escape, *s)) putchar('\\');
+	 putchar(*s);
+      }
       s++;
    }
 }
@@ -265,6 +273,7 @@ int main(int argc, char *argv[])
       fprintf(stderr, "%s: Can't figure out shell type!\n", argv[0]);
       return 1;
    }
+   if (shell == CSH_LIKE) QuotedNewline = "'\\\n'";
 
    while(1) {
       what = NO_D;
@@ -390,7 +399,8 @@ int SplitPath(char *path)
 	    if(NumComponents == MAXCOMPONENTS) return NumComponents;
          }
       }
-      path++;
+      /* A trailing colon leaves us on the final NUL: don't step over it */
+      if (*path) path++;
    }
    return NumComponents;
 }
@@ -579,9 +589,10 @@ void PathManip(const char *var, const char *dir, int shell, int pos, int what)
    }
 
    /* If reading from a file, chew off the final colon in the new path
-      and put it in environment. */
+      and put it in environment.  If the path is now empty there is no
+      colon, and the '=' must stay: putenv("VAR") is not portable. */
    if (!UseCmdLine) {
-      *--s = 0;
+      if (s[-1] == ':') *--s = 0;
       putenv(envstr);
    }
 
@@ -796,10 +807,10 @@ int ReadEscapedToken(char *buf, int len, int eoln_flag)
 
 /* Read 'len' escaped chars */
    while (nread < len) {
-      if (ch == EOF) return 0; /* EOF reached */
+      if (ch == EOF) break; /* EOF ends a token just as whitespace does */
       if (ch == '\\') {
 	 ch = getchar();
-	 if (ch == EOF) return 0;
+	 if (ch == EOF) break;
 	 *buf++ = ch;
 	 nread++;
 	 ch = getchar();
@@ -812,10 +823,12 @@ int ReadEscapedToken(char *buf, int len, int eoln_flag)
       }
    }
 
+   if (ch == EOF && nread == 0) return 0; /* EOF, and no token */
+
 /* If we didn't halt because of whitespace, skip to next whitespace */
    while (ch != EOF && !isspace(ch)) ch = getchar();
 
-   if (ch == '\n') seen_eoln = 1;
+   if (ch == '\n' || ch == EOF) seen_eoln = 1;
    *buf = 0;
    return 1;
 }

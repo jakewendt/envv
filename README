@@ -53,6 +53,19 @@ CHANGES TO ENVV:
 
 - Added missing header files (Caleb Xu.)
 
+- Fixed reading past the end of a path which ends in a colon.
+
+- '#' is now escaped.  Csh scripts took it for the start of a comment.
+
+- Newlines in values are now quoted.
+
+- The last line of standard input is no longer ignored if it does not
+  end in a newline.
+
+- On standard input, deleting the only component of a path left the old
+  value in place for later directives on systems, such as macOS, whose
+  putenv() insists on an '='.
+
 * Version 1.7 (14 July 2011)
 
 + Licence change
