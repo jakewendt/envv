@@ -776,7 +776,7 @@ int ReadEscapedToken(char *buf, int len, int eoln_flag)
 {
    static int seen_eoln = 0;
    int nread = 0;
-   char ch;
+   int ch;
 
    if (!eoln_flag) seen_eoln = 0;
 
