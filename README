@@ -28,6 +28,13 @@ should have to to do compile it is type 'make'.  This makes the executable
 'envv', which you can copy to your favourite system directory.  The manual
 page is in 'envv.1'
 
+TESTING ENVV
+
+Type 'make test' to run the tests in test.sh, or 'make test-asan' to run
+them with memory checking (needs gcc or clang with AddressSanitizer.)
+Set VERBOSE=1 to list every test.  Any of the supported shells which are
+installed will also be used to evaluate envv's output for real.
+
 CHANGES TO ENVV:
 
 * Version 1.7 (14 July 2011)
