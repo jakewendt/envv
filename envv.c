@@ -25,7 +25,7 @@
 /*  If no commands given on command line, read from stdin      */
 /*                                                             */
 /***************************************************************/
-#define VERSION "1.8"
+#define VERSION "1.9"
 #define _POSIX_C_SOURCE 200809L
 
 /* For strdup prototype */
@@ -42,11 +42,8 @@
 #include <stdlib.h>
 #include <unistd.h>
 
-/* Maximum number of components allowed in a colon-separated path list */
-
-#define MAXCOMPONENTS 256
-
-char *PathComp[MAXCOMPONENTS];
+/* The components of a colon-separated path list */
+char **PathComp;
 int NumComponents;
 
 /* Possible types of shells */
@@ -105,15 +102,11 @@ char **Argv;
 int FirstArg;
 
 /* Global vars for directives, args, etc. */
-#define MAX_DIR_LEN 40
-#define MAX_VAR_LEN 256
-#define MAX_VAL_LEN 2048
-#define MAX_POS_LEN 20
-
-char Directive[MAX_DIR_LEN+1];
-char Var[MAX_VAR_LEN+1];
-char Val[MAX_VAL_LEN+1];
-char Pos[MAX_POS_LEN+1];
+/* These point into Argv, or to malloc'd tokens if reading from stdin */
+char *Directive;
+char *Var;
+char *Val;
+char *Pos;
 int ArgsSupplied;
 
 /* Function Prototypes */
@@ -132,7 +125,7 @@ void PathManip (const char *var, const char *dir, int shell, int pos, int what);
 void Usage (const char *name);
 int ComparePathElements (const char *p1, const char *p2);
 int GetCommand (void);
-int ReadEscapedToken (char *buf, int len, int eoln_flag);
+int ReadEscapedToken (char **token, int eoln_flag);
 int ReadCmdFromStdin (void);
 
 /***************************************************************/
@@ -380,8 +373,22 @@ void DoSetenv(const char *var, const char *val, int shell, int local)
 /***************************************************************/
 int SplitPath(char *path)
 {
+   char *s;
+   size_t max = 1;
+
    NumComponents = 0;
    if(!path) return 0;
+
+/* Each colon can start at most one more component */
+   for (s=path; *s; s++)
+      if (*s == ':') max++;
+
+   free(PathComp);
+   PathComp = malloc(max * sizeof(*PathComp));
+   if (!PathComp) {
+      fprintf(stderr, "%s: out of memory!\n", Argv[0]);
+      exit(1);
+   }
 
 /* Strip leading colons, if any */
    while(*path == ':') path++;
@@ -396,7 +403,6 @@ int SplitPath(char *path)
 	 if (*path) {
 	    PathComp[NumComponents] = path;
 	    NumComponents++;
-	    if(NumComponents == MAXCOMPONENTS) return NumComponents;
          }
       }
       /* A trailing colon leaves us on the final NUL: don't step over it */
@@ -724,23 +730,19 @@ int GetCommand(void)
    if (UseCmdLine == 1) {
       UseCmdLine = 2;
       if (Argc > FirstArg) {
-	 strncpy(Directive, Argv[FirstArg], MAX_DIR_LEN);
-	 Directive[MAX_DIR_LEN] = 0;
+	 Directive = Argv[FirstArg];
 	 ArgsSupplied++;
       }
       if (Argc > FirstArg+1) {
-	 strncpy(Var, Argv[FirstArg+1], MAX_VAR_LEN);
-	 Var[MAX_VAR_LEN] = 0;
+	 Var = Argv[FirstArg+1];
 	 ArgsSupplied++;
       }
       if (Argc > FirstArg+2) {
-	 strncpy(Val, Argv[FirstArg+2], MAX_VAL_LEN);
-	 Val[MAX_VAL_LEN] = 0;
+	 Val = Argv[FirstArg+2];
 	 ArgsSupplied++;
       }
       if (Argc > FirstArg+3) {
-	 strncpy(Pos, Argv[FirstArg+3], MAX_POS_LEN);
-	 Pos[MAX_POS_LEN] = 0;
+	 Pos = Argv[FirstArg+3];
 	 ArgsSupplied++;
       }
       return 1;
@@ -761,16 +763,16 @@ int GetCommand(void)
 int ReadCmdFromStdin(void)
 {
    /* Try reading the directive first */
-   if (!ReadEscapedToken(Directive, MAX_DIR_LEN, 0)) return 0;
+   if (!ReadEscapedToken(&Directive, 0)) return 0;
 
    ArgsSupplied = 1;
 
    /* Read var, value and pos */
-   if (ReadEscapedToken(Var, MAX_VAR_LEN, 1)) {
+   if (ReadEscapedToken(&Var, 1)) {
       ArgsSupplied++;
-      if (ReadEscapedToken(Val, MAX_VAL_LEN, 1)) {
+      if (ReadEscapedToken(&Val, 1)) {
 	 ArgsSupplied++;
-	 if (ReadEscapedToken(Pos, MAX_POS_LEN, 1)) ArgsSupplied++;
+	 if (ReadEscapedToken(&Pos, 1)) ArgsSupplied++;
       }
    }
    return 1;
@@ -780,13 +782,17 @@ int ReadCmdFromStdin(void)
 /*                                                             */
 /* ReadEscapedToken                                            */
 /*                                                             */
-/* Read a token from stdin.                                    */
+/* Read a token of any length from stdin into malloc'd memory, */
+/* replacing (and freeing) the previous *token.                */
 /*                                                             */
 /***************************************************************/
-int ReadEscapedToken(char *buf, int len, int eoln_flag)
+int ReadEscapedToken(char **token, int eoln_flag)
 {
    static int seen_eoln = 0;
-   int nread = 0;
+   size_t nread = 0;
+   size_t size = 0;
+   char *buf = NULL;
+   char *newbuf;
    int ch;
 
    if (!eoln_flag) seen_eoln = 0;
@@ -805,30 +811,32 @@ int ReadEscapedToken(char *buf, int len, int eoln_flag)
       ch = getchar();
    }
 
-/* Read 'len' escaped chars */
-   while (nread < len) {
-      if (ch == EOF) break; /* EOF ends a token just as whitespace does */
+/* Read escaped chars up to whitespace; EOF ends a token just as well */
+   while (ch != EOF && !isspace(ch)) {
       if (ch == '\\') {
 	 ch = getchar();
 	 if (ch == EOF) break;
-	 *buf++ = ch;
-	 nread++;
-	 ch = getchar();
-	 continue;
-      } else if (isspace(ch)) break;
-      else {
-	 *buf++ = ch;
-	 nread++;
-	 ch = getchar();
       }
+
+      /* Always leave room for the final NUL */
+      if (nread + 1 >= size) {
+	 size = size ? size * 2 : 64;
+	 newbuf = realloc(buf, size);
+	 if (!newbuf) {
+	    fprintf(stderr, "%s: out of memory!\n", Argv[0]);
+	    exit(1);
+	 }
+	 buf = newbuf;
+      }
+      buf[nread++] = ch;
+      ch = getchar();
    }
 
-   if (ch == EOF && nread == 0) return 0; /* EOF, and no token */
-
-/* If we didn't halt because of whitespace, skip to next whitespace */
-   while (ch != EOF && !isspace(ch)) ch = getchar();
+   if (nread == 0) return 0; /* EOF, and no token */
 
    if (ch == '\n' || ch == EOF) seen_eoln = 1;
-   *buf = 0;
+   buf[nread] = 0;
+   free(*token);
+   *token = buf;
    return 1;
 }

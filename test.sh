@@ -276,15 +276,18 @@ run sh - -x set V 1;   assert_err "unknown option warns"        0 "Unknown optio
 assert_eq "unknown option is otherwise ignored" "V=1; export V" "$OUT"
 
 #----------------------------------------------------------------------
-section "limits (command line)"
+section "long input (command line)"
 #----------------------------------------------------------------------
-X=`repeat x 2048`
-t "2048-character value"             sh - "V=$X; export V" set V "$X"
-t "longer values are cut to 2048"    sh - "V=$X; export V" set V "${X}yyy"
-X=`repeat v 256`
-t "256-character variable name"      sh - "$X=1; export $X" set "$X" 1
+X=`repeat x 5000`
+t "5000-character value (issue #7)"  sh - "V=$X; export V" set V "$X"
+t "5000-character directory"         sh /a "P=/a:/$X; export P" add P "/$X"
+X=`repeat v 1000`
+t "1000-character variable name"     sh - "$X=1; export $X" set "$X" 1
 X=`awk 'BEGIN { for (i=1; i<=300; i++) printf "%s/d%d", (i>1 ? ":" : ""), i }'`
 t "300 components survive an add"    sh "$X" "P=$X:/new; export P" add P /new
+t "component 290 of 300 is found (add)" sh "$X" ""       add P /d290
+t "component 290 of 300 is found (del)" sh "$X" \
+   "P=`printf '%s' "$X" | sed 's,:/d290:,:,'`; export P" del P /d290
 X=`repeat /component 1000`
 t "10000-character path survives"    sh "$X" "P=$X:/new; export P" add P /new
 
@@ -358,13 +361,23 @@ else
    s "a word after the position is read as a new directive" sh - \
       "P=/a; export P <stderr: $ENVV: not enough arguments in command>" 'add P /a 1 junk\n'
 
-   X=`repeat x 2048`
-   s "2048-character value on stdin"  sh - "V=$X; export V${NL}W=1; export W" "set V $X\\nset W 1\\n"
-   s "longer value on stdin is cut, next line intact" sh - \
-      "V=$X; export V${NL}W=1; export W" "set V ${X}yyy\\nset W 1\\n"
+   X=`repeat x 5000`
+   s "5000-character value on stdin (issue #7)" sh - "V=$X; export V${NL}W=1; export W" "set V $X\\nset W 1\\n"
+   s "5000-character value ended by EOF" sh - "V=$X; export V" "set V $X"
+   X=`repeat v 1000`
+   s "1000-character variable name on stdin" sh - "$X=1; export $X" "set $X 1\\n"
 
-   X=`repeat v 256`
-   s "over-long name on stdin is cut, value intact" sh - "$X=1; export $X" "set ${X}zz 1\\n"
+   # Input buffers grow by doubling, so go past several boundaries
+   bad=
+   n=1
+   while [ $n -le 300 ]; do
+      X=`repeat x $n`
+      printf '%s\n' "set V $X" "set W 1" >in
+      run sh -
+      [ "`result`" = "V=$X; export V${NL}W=1; export W" ] || bad="$bad $n"
+      n=$((n+1))
+   done
+   assert_eq "set on stdin at every value length 1-300" "" "$bad"
 
    # Issue #1: heap overflow, which showed up only at certain total lengths
    bad=

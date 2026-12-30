@@ -37,6 +37,17 @@ installed will also be used to evaluate envv's output for real.
 
 CHANGES TO ENVV:
 
+* Version 1.9 (30 December 2026)
+
++ Bug fixes
+
+- Values longer than 2048 characters, and variable names longer than 256,
+  were silently cut short.  There is no longer any limit.  Reported by
+  xzsxhcs: https://github.com/jakewendt/envv/issues/7
+
+- In a path of more than 256 components, the later ones could not be
+  found, so they could not be deleted or moved, and could be added twice.
+
 * Version 1.8 (29 December 2026)
 
 + Enhancements
